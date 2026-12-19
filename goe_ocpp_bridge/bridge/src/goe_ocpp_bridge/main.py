@@ -56,7 +56,9 @@ async def async_main() -> None:
         config.bridge.reconnect_interval_seconds, config.bridge.websocket_ping_interval_seconds,
         config.bridge.websocket_ping_timeout_seconds, config.goe.poll_interval_seconds,
     )
-    LOGGER.info("Home Assistant integration is intentionally not used or modified")
+    LOGGER.info("MeterValues mode=%s energy_only=%s integer_wh=%s",
+                config.bridge.meter_values_mode, config.bridge.meter_values_energy_only,
+                config.bridge.meter_values_integer_wh)
     LOGGER.info(
         "Modes: dry_run=%s read_only=%s allow_remote_start=%s allow_remote_stop=%s",
         config.bridge.dry_run,

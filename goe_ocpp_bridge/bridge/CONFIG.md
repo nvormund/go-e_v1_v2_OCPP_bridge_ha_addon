@@ -100,6 +100,15 @@ Optionale HTTP Basic Auth fuer die WebSocket-Verbindung zum OCPP-Backend. Leer l
 
 ## bridge
 
+Die eigenständig gestartete Python-Bridge behält ohne `meter_values_mode` das
+bisherige Verhalten `always`. Die Home-Assistant-App setzt für den ersten Test
+explizit `disabled`. Mit `transaction_only` sendet die Bridge nur bei vorhandener
+aktiver Transaktions-ID. Die Modi betreffen ausschließlich periodische MeterValues.
+
+`meter_values_energy_only` und `meter_values_integer_wh` sind standardmäßig aus.
+`debug_close_reason` ist standardmäßig an und zeigt im Diagnosemodus bekannte
+Schließgründe an. Unbekannte Texte bleiben verborgen.
+
 `dry_run`
 
 Wenn `true`, sendet die Bridge keine Start- oder Stop-Kommandos an den go-e. Eingehende RemoteStartTransaction und RemoteStopTransaction werden geloggt und sicher blockiert. Messwerte, Status, BootNotification und Heartbeat werden weiterhin gesendet.

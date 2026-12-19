@@ -40,6 +40,17 @@ class BridgeConfig:
     debug_mode: bool = False
     state_file: str = "state.json"
     log_file: str = ""
+    meter_values_mode: str = "always"
+    meter_values_energy_only: bool = False
+    meter_values_integer_wh: bool = False
+    debug_close_reason: bool = True
+
+    def __post_init__(self):
+        if self.meter_values_mode not in ("disabled", "transaction_only", "always"):
+            raise ValueError("Invalid bridge.meter_values_mode")
+        for key in ("meter_values_energy_only", "meter_values_integer_wh", "debug_close_reason"):
+            if not isinstance(getattr(self, key), bool):
+                raise ValueError(f"bridge.{key} must be a boolean")
 
 
 @dataclass(frozen=True)

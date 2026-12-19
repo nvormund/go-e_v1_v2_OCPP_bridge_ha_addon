@@ -4,6 +4,41 @@ Diese App verbindet einen go-eCharger ueber die lokale HTTP API mit einem extern
 
 Sie veraendert Home Assistant nicht. Die App laeuft als eigener Container, liest keine Home-Assistant-Tokens und ruft keine Home-Assistant-API auf.
 
+## MeterValues ab 0.1.4
+
+**Beim Update startet die App ohne periodische MeterValues**, sofern kein anderer
+Modus eingestellt ist. Die Bridge liest die Wallbox weiter aus. BootNotification,
+Heartbeat, StatusNotification sowie meterStart und meterStop in Transaktionsnachrichten bleiben erhalten.
+Die Freigaben zur Fernsteuerung ändern sich nicht.
+
+| bridge_meter_values_mode | Verhalten |
+| --- | --- |
+| disabled | Keine MeterValues, auch während einer Transaktion. Startwert für die App. |
+| transaction_only | Nur mit einer in der Bridge gespeicherten aktiven OCPP-Transaktions-ID. |
+| always | Wie 0.1.3 in jedem Messzyklus, sofern Messwerte vorliegen. |
+
+Eine lokal gestartete Ladung ohne OCPP-Transaktions-ID genügt für
+`transaction_only` nicht. Nach einem Neustart zählt auch eine wiederhergestellte ID.
+Die Bridge prüft diese ID nicht erneut beim Backend.
+
+### Verbindung testen
+
+1. Zunächst ohne laufenden Ladevorgang testen. `bridge_meter_values_mode: disabled`,
+   `bridge_debug_mode: true` und `bridge_debug_close_reason: true` setzen, speichern und die App neu starten.
+2. Im App-Protokoll nach `MeterValues mode=disabled` und `Skipping MeterValues mode=disabled` suchen.
+   Mindestens zwei Heartbeat-Intervalle beobachten. Bleibt die Sitzung bestehen?
+   Werden Statusmeldungen bestätigt? Bei einem Abbruch Zeitpunkt, Code und Schließgrund vergleichen.
+   Der Schließgrund wird nur für bekannte Texte angezeigt.
+3. Danach nur `bridge_meter_values_mode` auf `transaction_only` ändern und neu starten.
+   Im Leerlauf darf kein MeterValues-Aufruf erscheinen. Bei der nächsten OCPP-Transaktion
+   die ID aus StartTransaction mit den MeterValues und den CALLRESULT-Antworten abgleichen.
+   Nach StopTransaction endet der periodische Versand wieder.
+
+Für weitere Tests unterdrückt `bridge_meter_values_energy_only: true` Strom,
+Spannung und Leistung in MeterValues. Fehlt der Energiezähler, entfällt die Nachricht.
+`bridge_meter_values_integer_wh: true` rundet nur den übertragenen Wh-Wert.
+Beide Optionen sind zunächst aus. Für einen aussagekräftigen Vergleich jeweils nur eine ändern.
+
 ## Erste Einrichtung
 
 1. Trage unter **go-e Wallbox** die lokale IP-Adresse der Wallbox ein.
@@ -18,7 +53,7 @@ allow_remote_start: false
 allow_remote_stop: true
 ```
 
-5. Starte die App und pruefe im Backend, ob die Wallbox online ist und Messwerte ankommen.
+5. Starte die App und pruefe im Backend, ob die Wallbox online ist und Statusmeldungen ankommen.
 6. Wenn Status und Messwerte passen, setze `read_only` auf `false`.
 7. Fuer echte Steuerung setze `dry_run` auf `false`.
 8. Fuer Start per Backend setze zusaetzlich `allow_remote_start` auf `true`.
@@ -31,7 +66,7 @@ Wenn aktiv, sendet die App keine Start- oder Stop-Kommandos an die Wallbox.
 
 `read_only`
 
-Wenn aktiv, werden RemoteStart und RemoteStop blockiert. Status und Messwerte werden trotzdem gesendet.
+Wenn aktiv, werden RemoteStart und RemoteStop blockiert. Statusmeldungen bleiben aktiv. Der Versand der Messwerte hängt vom MeterValues-Modus ab.
 
 `allow_remote_start`
 
