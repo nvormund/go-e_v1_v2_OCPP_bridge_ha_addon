@@ -4,6 +4,21 @@ Diese App verbindet einen go-eCharger ueber die lokale HTTP API mit einem extern
 
 Sie veraendert Home Assistant nicht. Die App laeuft als eigener Container, liest keine Home-Assistant-Tokens und ruft keine Home-Assistant-API auf.
 
+## Fahrzeugstatus bei API v1 ab 0.1.5
+
+Für den konfigurierten Ladeanschluss gelten bei fehlerfreier Wallbox folgende Statusmeldungen.
+
+| go-e | Ohne OCPP-Transaktion | Mit OCPP-Transaktion |
+| --- | --- | --- |
+| `car=1` | Available | Available |
+| `car=2` | Charging bei Freigabe, sonst Preparing | Charging bei Freigabe, sonst Preparing |
+| `car=3` | Preparing | SuspendedEV bei Freigabe, sonst SuspendedEVSE |
+| `car=4` | Finishing | SuspendedEV bei Freigabe, sonst SuspendedEVSE |
+
+Fehler haben Vorrang (Faulted). Anschluss 0 meldet weiterhin den Stationsstatus Available.
+Die Statusmeldung allein ändert weder die Ladefreigabe noch die Transaktion.
+Sie wird auch bei deaktivierten periodischen MeterValues gesendet.
+
 ## MeterValues ab 0.1.4
 
 **Beim Update startet die App ohne periodische MeterValues**, sofern kein anderer

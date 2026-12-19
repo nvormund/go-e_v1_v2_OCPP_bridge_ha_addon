@@ -1,5 +1,5 @@
 name: go-e v1_v2 OCPP Bridge
-version: "0.1.4"
+version: "0.1.5"
 slug: goe_ocpp_bridge
 description: Lokale go-eCharger HTTP API als OCPP 1.6 JSON Charge Point bereitstellen
 url: https://github.com/nvormund/go-e_v1_v2_OCPP_bridge_ha_addon

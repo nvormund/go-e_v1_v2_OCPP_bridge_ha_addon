@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5
+
+- Die go-e API v1 meldet ein wartendes Fahrzeug jetzt am Ladeanschluss als `Preparing`, auch ohne Ladefreigabe. Nach dem Abstecken folgt `Available`.
+- Bei `car=4` ohne aktive Transaktion meldet die Bridge `Finishing`. Während einer aktiven Transaktion unterscheidet sie bei beiden Zuständen zwischen `SuspendedEV` und `SuspendedEVSE`.
+- Neue Tests prüfen den Steckvorgang über OCPP 1.6 sowie Pausen und Fehlerzustände.
+
 ## 0.1.4
 
 - **Beim App-Update beachten** – Periodische MeterValues sind zunächst deaktiviert, auch bei bestehenden Installationen ohne neue Option. Für das Verhalten aus 0.1.3 `always` auswählen.

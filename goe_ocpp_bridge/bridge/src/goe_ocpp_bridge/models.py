@@ -9,6 +9,7 @@ class ChargerStatus(str, Enum):
     AVAILABLE = "Available"
     PREPARING = "Preparing"
     CHARGING = "Charging"
+    SUSPENDED_EV = "SuspendedEV"
     SUSPENDED_EVSE = "SuspendedEVSE"
     FINISHING = "Finishing"
     FAULTED = "Faulted"
@@ -30,6 +31,7 @@ class ChargerSnapshot:
     status: ChargerStatus
     meter: MeterReading
     raw: dict
+    active_transaction_status: ChargerStatus | None = None
 
 
 def utc_now() -> datetime:

@@ -79,11 +79,14 @@ class GoeOcppChargePoint(OcppChargePoint):
         DIAG.debug("Heartbeat completed; successful_response=%s", response is not None)
 
     async def send_status(self, snapshot: ChargerSnapshot) -> None:
+        status = snapshot.status
+        if self.state.active_transaction_id is not None and snapshot.active_transaction_status is not None:
+            status = snapshot.active_transaction_status
         DIAG.debug(
             "Status mapping previous=%s current=%s connector=%s; connector 0=Available; errorCode=NoError",
-            self.state.last_status, snapshot.status.value, self.config.ocpp.connector_id,
+            self.state.last_status, status.value, self.config.ocpp.connector_id,
         )
-        if snapshot.status.value == "Faulted":
+        if status.value == "Faulted":
             DIAG.debug("Faulted status currently uses the existing NoError mapping; raw go-e err is in HTTP diagnostics")
         await self.call(
             call.StatusNotificationPayload(
@@ -96,10 +99,10 @@ class GoeOcppChargePoint(OcppChargePoint):
             call.StatusNotificationPayload(
                 connector_id=self.config.ocpp.connector_id,
                 error_code="NoError",
-                status=snapshot.status.value,
+                status=status.value,
             )
         )
-        self.state.last_status = snapshot.status.value
+        self.state.last_status = status.value
         self.state_store.save(self.state)
 
     async def send_meter_values(self, snapshot: ChargerSnapshot) -> None:

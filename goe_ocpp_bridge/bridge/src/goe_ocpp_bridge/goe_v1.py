@@ -36,12 +36,16 @@ def parse_v1_status(data: dict) -> ChargerSnapshot:
     car_state = str(data.get("car", "0"))
     allow = str(data.get("alw", "0"))
     error = str(data.get("err", "0"))
+    active_status = None
     if error not in {"0", "None", "none", ""}:
         status = ChargerStatus.FAULTED
     elif car_state == "2" and allow == "1":
         status = ChargerStatus.CHARGING
     elif car_state == "2":
         status = ChargerStatus.PREPARING
+    elif car_state in {"3", "4"}:
+        status = ChargerStatus.PREPARING if car_state == "3" else ChargerStatus.FINISHING
+        active_status = ChargerStatus.SUSPENDED_EV if allow == "1" else ChargerStatus.SUSPENDED_EVSE
     else:
         status = ChargerStatus.AVAILABLE
 
@@ -69,6 +73,7 @@ def parse_v1_status(data: dict) -> ChargerSnapshot:
             voltage_v=voltage,
         ),
         raw=data,
+        active_transaction_status=active_status,
     )
 
     log_snapshot("v1", snapshot, {

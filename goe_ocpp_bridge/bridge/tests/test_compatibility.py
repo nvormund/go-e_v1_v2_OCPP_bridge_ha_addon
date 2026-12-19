@@ -111,3 +111,68 @@ def test_addon_conversion(tmp_path, mode):
     script = (addon / "run.sh").read_text().split("<<'PY'\n")[1].split("\nPY\n")[0]
     exec(script.replace("/data/", str(tmp_path) + "/"), {})
     assert load_config(tmp_path / "bridge_config.yaml").bridge.meter_values_mode == (mode or "disabled")
+
+
+@pytest.mark.asyncio
+async def test_v1_plug_cycle_on_wire_without_authorization(tmp_path):
+    client = AsyncMock()
+    client.get_snapshot.side_effect = [
+        parse_v1_status({"car": car, "alw": "0", "err": "0"})
+        for car in ("1", "3", "1")
+    ]
+    statuses = []
+    actions = []
+
+    async def server(ws):
+        async for message in ws:
+            _, mid, action, payload = json.loads(message)
+            actions.append(action)
+            result = {}
+            if action in ("BootNotification", "Heartbeat"):
+                result["currentTime"] = "2026-12-19T14:56:38Z"
+            if action == "BootNotification":
+                result.update(status="Accepted", interval=15)
+            if action == "StatusNotification":
+                statuses.append((payload["connectorId"], payload["status"]))
+            await ws.send(json.dumps([3, mid, result]))
+            if len(statuses) == 6:
+                await ws.close(code=1008, reason="End of test")
+                return
+
+    async with websockets.serve(server, "127.0.0.1", 0, subprotocols=["ocpp1.6"]) as backend:
+        cfg = config(tmp_path, f"ws://127.0.0.1:{backend.sockets[0].getsockname()[1]}/test",
+                     "transaction_only")
+        with pytest.raises(websockets.exceptions.ConnectionClosedError):
+            await asyncio.wait_for(run_bridge(cfg, client, StateStore(tmp_path / "state.json")), 4)
+    assert statuses == [
+        (0, "Available"), (1, "Available"),
+        (0, "Available"), (1, "Preparing"),
+        (0, "Available"), (1, "Available"),
+    ]
+    assert set(actions) == {"BootNotification", "Heartbeat", "StatusNotification"}
+    client.start_charging.assert_not_awaited()
+    client.stop_charging.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("car,allow,error,tx,expected", [
+    (3, 1, 0, None, "Preparing"),
+    ("3", "0", "0", 0, "SuspendedEVSE"),
+    (3, 1, 0, 42, "SuspendedEV"),
+    (4, 0, 0, None, "Finishing"),
+    ("4", "1", "0", 42, "SuspendedEV"),
+    (4, 0, 0, 42, "SuspendedEVSE"),
+    (3, 0, 7, None, "Faulted"),
+    (4, 1, 7, 42, "Faulted"),
+])
+async def test_v1_connected_status(tmp_path, car, allow, error, tx, expected):
+    cfg = config(tmp_path, "ws://localhost", "transaction_only")
+    cp = GoeOcppChargePoint(cfg, None, AsyncMock(), StateStore(tmp_path / "state.json"))
+    cp.call = AsyncMock()
+    cp.state.active_transaction_id = tx
+    await cp.send_status(parse_v1_status({"car": car, "alw": allow, "err": error}))
+    assert [(c.args[0].connector_id, c.args[0].status) for c in cp.call.await_args_list] == [
+        (0, "Available"), (1, expected),
+    ]
+    assert cp.state.last_status == expected
+    assert cp.state.active_transaction_id == tx
