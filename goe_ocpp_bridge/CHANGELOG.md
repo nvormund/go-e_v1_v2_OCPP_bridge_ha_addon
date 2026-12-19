@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.4
+
+- **Beim App-Update beachten** – Periodische MeterValues sind zunächst deaktiviert, auch bei bestehenden Installationen ohne neue Option. Für das Verhalten aus 0.1.3 `always` auswählen.
+- `transaction_only` sendet nur mit gespeicherter OCPP-Transaktions-ID. Status, Heartbeat und Start-/Stoppzähler bleiben unabhängig davon aktiv.
+- Optional nur das Energieregister und gerundete Wh senden.
+- Der Diagnosemodus zeigt bekannte WebSocket-Schließgründe an und blendet unbekannten Freitext aus.
+
 ## 0.1.3
 
 - Neuer optionaler Diagnosemodus fuer HTTP/API-Erkennung, Status- und Messwertumrechnung, OCPP-Nachrichten (TX/RX, Call-ID, Laufzeit, CALLERROR), State-Datei und Reconnects.

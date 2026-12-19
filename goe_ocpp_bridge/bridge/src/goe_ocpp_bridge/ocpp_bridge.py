@@ -103,6 +103,12 @@ class GoeOcppChargePoint(OcppChargePoint):
         self.state_store.save(self.state)
 
     async def send_meter_values(self, snapshot: ChargerSnapshot) -> None:
+        options = self.config.bridge
+        mode = options.meter_values_mode
+        if mode == "disabled" or (mode == "transaction_only" and self.state.active_transaction_id is None):
+            DIAG.debug("Skipping MeterValues mode=%s transaction_active=%s",
+                       mode, self.state.active_transaction_id is not None)
+            return
         sampled_values = []
         meter = snapshot.meter
         effective_energy_wh = self._effective_meter_wh(snapshot)
@@ -116,7 +122,8 @@ class GoeOcppChargePoint(OcppChargePoint):
         if effective_energy_wh is not None:
             sampled_values.append(
                 {
-                    "value": str(round(effective_energy_wh, 3)),
+                    "value": (str(round(effective_energy_wh)) if options.meter_values_integer_wh
+                              else str(round(effective_energy_wh, 3))),
                     "context": "Sample.Periodic",
                     "format": "Raw",
                     "measurand": "Energy.Active.Import.Register",
@@ -124,7 +131,7 @@ class GoeOcppChargePoint(OcppChargePoint):
                 }
             )
             self.state.last_meter_wh = effective_energy_wh
-        if meter.power_w is not None:
+        if not options.meter_values_energy_only and meter.power_w is not None:
             sampled_values.append(
                 {
                     "value": str(round(meter.power_w, 3)),
@@ -134,7 +141,7 @@ class GoeOcppChargePoint(OcppChargePoint):
                     "unit": "W",
                 }
             )
-        if meter.current_a is not None:
+        if not options.meter_values_energy_only and meter.current_a is not None:
             sampled_values.append(
                 {
                     "value": str(round(meter.current_a, 3)),
@@ -144,7 +151,7 @@ class GoeOcppChargePoint(OcppChargePoint):
                     "unit": "A",
                 }
             )
-        if meter.voltage_v is not None:
+        if not options.meter_values_energy_only and meter.voltage_v is not None:
             sampled_values.append(
                 {
                     "value": str(round(meter.voltage_v, 3)),
@@ -154,12 +161,15 @@ class GoeOcppChargePoint(OcppChargePoint):
                     "unit": "V",
                 }
             )
+        if options.meter_values_energy_only and not sampled_values:
+            DIAG.debug("Skipping MeterValues energy_only: no energy register")
+            return
         missing = [name for name, value in (
             ("Energy.Active.Import.Register", effective_energy_wh),
             ("Power.Active.Import", meter.power_w),
             ("Current.Import", meter.current_a),
             ("Voltage", meter.voltage_v),
-        ) if value is None]
+        ) if value is None and (not options.meter_values_energy_only or name == "Energy.Active.Import.Register")]
         DIAG.debug("MeterValues configured connector=%s samples=%s omitted_missing=%s",
                    self.config.ocpp.connector_id, len(sampled_values), missing)
         if not sampled_values:
@@ -303,6 +313,8 @@ async def run_bridge(config: AppConfig, goe_client: GoeClient, state_store: Stat
                     asyncio.create_task(_run_session(charge_point), name="ocpp-session"),
                 )
             finally:
+                if config.bridge.debug_mode and config.bridge.debug_close_reason:
+                    DIAG.debug("WebSocket close reason=%s", safe_close_reason(websocket.close_reason))
                 DIAG.debug("WebSocket session ending; close_code=%s latency_seconds=%s",
                            websocket.close_code, websocket.latency)
     finally:
@@ -329,6 +341,16 @@ async def _wait_session_tasks(*tasks: asyncio.Task) -> None:
             if not task.done():
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def safe_close_reason(reason: str | None) -> str:
+    # Peer-supplied strings may contain credentials. Only emit known literals.
+    if not reason:
+        return "<none>"
+    if reason in ("Setup connection closed", "Policy Violation", "Unauthorized",
+                  "Forbidden", "Invalid credentials", "Normal closure"):
+        return reason
+    return "<redacted>"
 
 
 def _connect_websocket(config: AppConfig):

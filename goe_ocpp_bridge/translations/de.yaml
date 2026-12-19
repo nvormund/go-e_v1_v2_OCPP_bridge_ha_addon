@@ -62,6 +62,18 @@ configuration:
   bridge_debug_mode:
     name: Logging - Erweiterter Diagnosemodus
     description: Aktiviert DEBUG-Details fuer go-e HTTP, Messwertumrechnung, OCPP-Anfragen und Antworten sowie Verbindungsfehler. Zugangsdaten, RFID-Tags und unbekannte Payload-Felder werden nicht ausgegeben. Nach der Fehlersuche deaktivieren.
+  bridge_meter_values_mode:
+    name: MeterValues-Modus
+    description: disabled unterdrückt alle MeterValues, transaction_only sendet nur mit aktiver OCPP-Transaktions-ID, always in jedem Messzyklus. Status und Heartbeat bleiben aktiv.
+  bridge_meter_values_energy_only:
+    name: Nur Energiezähler
+    description: Nur den Energiezähler senden. Fehlt der Wert, entfällt die Nachricht.
+  bridge_meter_values_integer_wh:
+    name: Ganze Wattstunden
+    description: Energie in MeterValues auf ganze Wh runden.
+  bridge_debug_close_reason:
+    name: WebSocket-Schließgrund
+    description: Im Diagnosemodus bekannte Schließgründe anzeigen. Unbekannte Freitexte bleiben verborgen.
   bridge_state_file:
     name: Dateien - Statusdatei
     description: Datei fuer persistenten Bridge-Status im Container. Fuer normale Nutzung den Standard /data/state.json beibehalten.
