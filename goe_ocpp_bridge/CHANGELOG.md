@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.3
+
+- Neuer optionaler Diagnosemodus fuer HTTP/API-Erkennung, Status- und Messwertumrechnung, OCPP-Nachrichten (TX/RX, Call-ID, Laufzeit, CALLERROR), State-Datei und Reconnects.
+- Protokollierung ohne rohe Auth-Header, RFID-Tags oder komplette API-Antworten; Logdatei mit Rotation (5 MiB, drei Sicherungen).
+- Fehlerphase und Exception-Typ statt potenziell sensibler Exception-Texte; Diagnose-Stack ohne Quellzeilen.
+- Sauberes Beenden der Empfangs- und periodischen Tasks bei einem Verbindungsabbruch.
+- API v1 meldet bei car=1 ohne Fehler Available. Ein Fehler hat weiter Vorrang.
+- API v1 uebertraegt gemessene 0 A korrekt. Fehlen alle Phasenmessungen, entfaellt Current.Import. Das PWM-Limit amp wird nicht als Messwert verwendet.
+
 ## 0.1.2
 
 - Vereinfachtes Optionsschema ohne Range-Validatoren, damit Home Assistant die Konfiguration zuverlaessig speichert.

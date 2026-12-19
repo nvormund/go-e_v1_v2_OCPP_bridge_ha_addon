@@ -37,6 +37,7 @@ class BridgeConfig:
     websocket_ping_interval_seconds: float = 20
     websocket_ping_timeout_seconds: float = 20
     log_level: str = "INFO"
+    debug_mode: bool = False
     state_file: str = "state.json"
     log_file: str = ""
 

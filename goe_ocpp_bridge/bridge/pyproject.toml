@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "goe-ocpp-bridge"
-version = "0.1.0"
+version = "0.1.3"
 description = "Isolated go-eCharger HTTP API to OCPP 1.6 JSON bridge"
 readme = "README.md"
 requires-python = ">=3.10"
