@@ -59,6 +59,9 @@ configuration:
   bridge_log_level:
     name: Logging - log level
     description: DEBUG is useful during setup, INFO is usually enough for normal operation.
+  bridge_debug_mode:
+    name: Logging - extended diagnostics
+    description: Enables DEBUG details for go-e HTTP, meter conversion, OCPP requests and responses, and connection failures. Credentials, RFID tags, and unknown payload fields are omitted. Disable after troubleshooting.
   bridge_state_file:
     name: Files - state file
     description: Persistent bridge state file. Keep /data/state.json for normal use.

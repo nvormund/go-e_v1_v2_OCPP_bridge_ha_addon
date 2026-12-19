@@ -36,6 +36,7 @@ bridge:
   websocket_ping_interval_seconds: 15
   websocket_ping_timeout_seconds: 20
   log_level: "DEBUG"
+  debug_mode: false
   state_file: "state.json"
   log_file: "bridge.log"
 ```
@@ -153,13 +154,17 @@ Logging-Stufe. Sinnvolle Werte sind `DEBUG`, `INFO`, `WARNING` und `ERROR`.
 
 Fuer die Einrichtung ist `DEBUG` hilfreich. Im Dauerbetrieb ist `INFO` meist ausreichend.
 
+`debug_mode`
+
+Setze auf `true`, um erweitertes HTTP-/OCPP- und Messwert-Logging mit selektierten, bereinigten Payloads zu aktivieren. Erzwingt DEBUG fuer die Bridge; aendert weder Polling noch Steuerungsfreigaben. Standard: `false`. In der Home-Assistant-App heisst diese Option `bridge_debug_mode`.
+
 `state_file`
 
 Datei fuer persistenten Bridge-Status. Relative Pfade werden relativ zur `config.yaml` aufgeloest. Der Status enthaelt unter anderem die aktive OCPP-Transaktion und den letzten Zaehlerwert.
 
 `log_file`
 
-Optionale Logdatei. Leer lassen, wenn nur auf die Konsole geloggt werden soll:
+Optionale rotierende Logdatei (5 MiB pro Datei, drei alte Dateien). Leer lassen, wenn nur auf die Konsole geloggt werden soll:
 
 ```yaml
 log_file: ""

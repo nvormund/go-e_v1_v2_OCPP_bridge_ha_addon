@@ -59,6 +59,9 @@ configuration:
   bridge_log_level:
     name: Logging - Log-Stufe
     description: DEBUG zeigt sehr viele Details und ist gut fuer die Einrichtung. INFO ist fuer den Dauerbetrieb meist ausreichend.
+  bridge_debug_mode:
+    name: Logging - Erweiterter Diagnosemodus
+    description: Aktiviert DEBUG-Details fuer go-e HTTP, Messwertumrechnung, OCPP-Anfragen und Antworten sowie Verbindungsfehler. Zugangsdaten, RFID-Tags und unbekannte Payload-Felder werden nicht ausgegeben. Nach der Fehlersuche deaktivieren.
   bridge_state_file:
     name: Dateien - Statusdatei
     description: Datei fuer persistenten Bridge-Status im Container. Fuer normale Nutzung den Standard /data/state.json beibehalten.

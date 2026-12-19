@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-import logging
+import math
 
 import aiohttp
 
 from .config import GoeConfig
-from .goe_client import GoeClient, normalize_host, nrg_current_a, nrg_power_w, number_or_none
+from .goe_client import GoeClient, log_snapshot, normalize_host, nrg_value, nrg_power_w, number_or_none, request_goe
 from .models import ChargerSnapshot, ChargerStatus, MeterReading, utc_now
-
-LOGGER = logging.getLogger(__name__)
 
 
 class GoeV1Client(GoeClient):
@@ -21,9 +19,7 @@ class GoeV1Client(GoeClient):
         await self.session.close()
 
     async def get_snapshot(self) -> ChargerSnapshot:
-        async with self.session.get(f"{self.base_url}/status") as response:
-            response.raise_for_status()
-            data = await response.json(content_type=None)
+        data = await request_goe(self.session, self.base_url, "/status", read_status=True)
         return parse_v1_status(data)
 
     async def start_charging(self) -> None:
@@ -33,10 +29,7 @@ class GoeV1Client(GoeClient):
         await self._set("alw", "0")
 
     async def _set(self, key: str, value: str) -> None:
-        url = f"{self.base_url}/mqtt"
-        async with self.session.get(url, params={"payload": f"{key}={value}"}) as response:
-            response.raise_for_status()
-            LOGGER.debug("go-e v1 set %s=%s returned %s", key, value, response.status)
+        await request_goe(self.session, self.base_url, "/mqtt", params={"payload": f"{key}={value}"})
 
 
 def parse_v1_status(data: dict) -> ChargerSnapshot:
@@ -47,19 +40,25 @@ def parse_v1_status(data: dict) -> ChargerSnapshot:
         status = ChargerStatus.FAULTED
     elif car_state == "2" and allow == "1":
         status = ChargerStatus.CHARGING
-    elif car_state in {"1", "2"}:
+    elif car_state == "2":
         status = ChargerStatus.PREPARING
     else:
         status = ChargerStatus.AVAILABLE
 
     nrg = data.get("nrg") if isinstance(data.get("nrg"), list) else []
     voltage = number_or_none(nrg[0]) if len(nrg) > 0 else None
-    current = nrg_current_a(nrg) or number_or_none(data.get("amp"))
+    # amp is the PWM limit. Only measured currents belong in Current.Import.
+    phases = (nrg_value(nrg, index) for index in (4, 5, 6))
+    current = max(
+        (value / 10 for value in phases if value is not None and math.isfinite(value) and value >= 0),
+        default=None,
+    )
     energy_wh = v1_total_energy_wh(data)
     session_energy_wh = v1_session_energy_wh(data)
-    power_w = number_or_none(data.get("pwr")) or nrg_power_w(nrg)
+    raw_power = number_or_none(data.get("pwr"))
+    power_w = raw_power or nrg_power_w(nrg)
 
-    return ChargerSnapshot(
+    snapshot = ChargerSnapshot(
         status=status,
         meter=MeterReading(
             timestamp=utc_now(),
@@ -71,6 +70,17 @@ def parse_v1_status(data: dict) -> ChargerSnapshot:
         ),
         raw=data,
     )
+
+    log_snapshot("v1", snapshot, {
+        "status": "car/alw/err",
+        "car_api_v1_meaning": {"1": "ready/no vehicle", "2": "charging", "3": "waiting", "4": "finished/vehicle connected"}.get(car_state, "unknown"),
+        "energy_wh": "eto * 100" if number_or_none(data.get("eto")) is not None else "wh",
+        "session_energy_wh": "dws / 360",
+        "power_w": "pwr" if raw_power else ("nrg[11] * 10" if number_or_none(nrg[11] if len(nrg) > 11 else None) is not None else "nrg[7..9] phase powers"),
+        "current_a": "nrg[4..6] / 10 (max)" if current is not None else "missing phase measurements (amp is a limit)",
+        "voltage_v": "nrg[0]",
+    }, ["pwr"] if raw_power == 0 else [])
+    return snapshot
 
 
 def v1_total_energy_wh(data: dict) -> float | None:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import time
 from datetime import timezone
 from typing import Any
 
@@ -13,12 +14,14 @@ from ocpp.v16 import call, call_result
 from ocpp.v16.enums import RegistrationStatus, Reason
 
 from .config import AppConfig
+from .diagnostics import DiagnosticConnection, elapsed_ms, endpoint_summary, log_failure
 from .goe_client import GoeClient
 from .models import ChargerSnapshot
 from .safety import may_remote_start, may_remote_stop
 from .state import BridgeState, StateStore
 
 LOGGER = logging.getLogger(__name__)
+DIAG = logging.getLogger("goe_ocpp_bridge.diagnostics")
 
 
 class GoeOcppChargePoint(OcppChargePoint):
@@ -30,6 +33,21 @@ class GoeOcppChargePoint(OcppChargePoint):
         self.state = state_store.load()
         self.heartbeat_interval_seconds = config.bridge.heartbeat_interval_seconds
 
+    async def call(self, payload, suppress=True, unique_id=None):
+        """Report delivery and response-validation failures without changing OCPP semantics."""
+        action = type(payload).__name__.removesuffix("Payload")
+        started = time.monotonic()
+        try:
+            response = await super().call(payload, suppress=suppress, unique_id=unique_id)
+        except Exception as exc:
+            log_failure(LOGGER, f"OCPP {action} failed after {elapsed_ms(started):.1f}ms", exc)
+            raise
+        if response is None:
+            LOGGER.warning("OCPP %s returned no successful response (CALLERROR suppressed by library)", action)
+        else:
+            DIAG.debug("OCPP %s response validated after %.1fms (including wait for call lock)", action, elapsed_ms(started))
+        return response
+
     async def boot(self) -> None:
         while True:
             request = call.BootNotificationPayload(
@@ -38,7 +56,7 @@ class GoeOcppChargePoint(OcppChargePoint):
                 firmware_version="unknown",
             )
             response = await self.call(request)
-            LOGGER.info("BootNotification response: %s", response)
+            LOGGER.info("BootNotification response: status=%s interval=%s", _enum_value(response.status), response.interval)
 
             if response.interval:
                 self.heartbeat_interval_seconds = response.interval
@@ -58,9 +76,15 @@ class GoeOcppChargePoint(OcppChargePoint):
 
     async def send_heartbeat(self) -> None:
         response = await self.call(call.HeartbeatPayload())
-        LOGGER.debug("Heartbeat response: %s", response)
+        DIAG.debug("Heartbeat completed; successful_response=%s", response is not None)
 
     async def send_status(self, snapshot: ChargerSnapshot) -> None:
+        DIAG.debug(
+            "Status mapping previous=%s current=%s connector=%s; connector 0=Available; errorCode=NoError",
+            self.state.last_status, snapshot.status.value, self.config.ocpp.connector_id,
+        )
+        if snapshot.status.value == "Faulted":
+            DIAG.debug("Faulted status currently uses the existing NoError mapping; raw go-e err is in HTTP diagnostics")
         await self.call(
             call.StatusNotificationPayload(
                 connector_id=0,
@@ -82,6 +106,13 @@ class GoeOcppChargePoint(OcppChargePoint):
         sampled_values = []
         meter = snapshot.meter
         effective_energy_wh = self._effective_meter_wh(snapshot)
+        DIAG.debug(
+            "MeterValues inputs: register_wh=%s session_wh=%s effective_register_wh=%s "
+            "last_meter_wh=%s transaction_id=%s start_meter_wh=%s start_session_wh=%s",
+            meter.energy_wh, meter.session_energy_wh, effective_energy_wh,
+            self.state.last_meter_wh, self.state.active_transaction_id,
+            self.state.transaction_start_meter_wh, self.state.transaction_start_session_wh,
+        )
         if effective_energy_wh is not None:
             sampled_values.append(
                 {
@@ -123,8 +154,16 @@ class GoeOcppChargePoint(OcppChargePoint):
                     "unit": "V",
                 }
             )
+        missing = [name for name, value in (
+            ("Energy.Active.Import.Register", effective_energy_wh),
+            ("Power.Active.Import", meter.power_w),
+            ("Current.Import", meter.current_a),
+            ("Voltage", meter.voltage_v),
+        ) if value is None]
+        DIAG.debug("MeterValues configured connector=%s samples=%s omitted_missing=%s",
+                   self.config.ocpp.connector_id, len(sampled_values), missing)
         if not sampled_values:
-            LOGGER.debug("No meter values available in go-e snapshot")
+            LOGGER.warning("No meter values available in go-e snapshot; skipping MeterValues")
             return
 
         timestamp = meter.timestamp.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -157,7 +196,9 @@ class GoeOcppChargePoint(OcppChargePoint):
         self.state.transaction_start_session_wh = snapshot.meter.session_energy_wh
         self.state.last_meter_wh = snapshot.meter.energy_wh
         self.state_store.save(self.state)
-        LOGGER.info("StartTransaction accepted with transactionId=%s", response.transaction_id)
+        DIAG.debug("StartTransaction result: transaction_id=%s id_tag_status=%s meter_start=%s",
+                   response.transaction_id, response.id_tag_info.get("status") if isinstance(response.id_tag_info, dict) else None, meter_start)
+        LOGGER.info("StartTransaction response with transactionId=%s", response.transaction_id)
 
     async def stop_transaction(
         self,
@@ -182,7 +223,7 @@ class GoeOcppChargePoint(OcppChargePoint):
             )
         )
 
-        LOGGER.info("StopTransaction response for transactionId=%s: %s", ocpp_transaction_id, response)
+        LOGGER.info("StopTransaction response for transactionId=%s; successful_response=%s", ocpp_transaction_id, response is not None)
         self.state.active_transaction_id = None
         self.state.active_id_tag = None
         self.state.transaction_start_meter_wh = None
@@ -194,10 +235,10 @@ class GoeOcppChargePoint(OcppChargePoint):
     async def on_remote_start_transaction(self, id_tag: str, **kwargs: Any) -> call_result.RemoteStartTransactionPayload:
         decision = may_remote_start(self.config.bridge)
         if not decision.allowed:
-            LOGGER.warning("RemoteStartTransaction rejected: %s; idTag=%s", decision.reason, id_tag)
+            LOGGER.warning("RemoteStartTransaction rejected: %s", decision.reason)
             return call_result.RemoteStartTransactionPayload(status="Rejected")
 
-        LOGGER.info("RemoteStartTransaction accepted for idTag=%s kwargs=%s", id_tag, kwargs)
+        LOGGER.info("RemoteStartTransaction accepted; idTag omitted")
         asyncio.create_task(self._handle_remote_start(id_tag), name="remote-start-transaction")
         return call_result.RemoteStartTransactionPayload(status="Accepted")
 
@@ -208,7 +249,7 @@ class GoeOcppChargePoint(OcppChargePoint):
             LOGGER.warning("RemoteStopTransaction rejected: %s; transactionId=%s", decision.reason, transaction_id)
             return call_result.RemoteStopTransactionPayload(status="Rejected")
 
-        LOGGER.info("RemoteStopTransaction accepted for transactionId=%s kwargs=%s", transaction_id, kwargs)
+        LOGGER.info("RemoteStopTransaction accepted for transactionId=%s", transaction_id)
         asyncio.create_task(self._handle_remote_stop(transaction_id), name="remote-stop-transaction")
         return call_result.RemoteStopTransactionPayload(status="Accepted")
 
@@ -216,16 +257,16 @@ class GoeOcppChargePoint(OcppChargePoint):
         try:
             await self.goe_client.start_charging()
             await self.start_transaction(id_tag)
-        except Exception:
-            LOGGER.exception("Failed to execute RemoteStartTransaction workflow")
+        except Exception as exc:
+            log_failure(LOGGER, "Failed to execute RemoteStartTransaction workflow", exc)
 
     async def _handle_remote_stop(self, transaction_id: int) -> None:
         try:
             snapshot = await self.goe_client.get_snapshot()
             await self.goe_client.stop_charging()
             await self.stop_transaction(transaction_id, Reason.remote, snapshot)
-        except Exception:
-            LOGGER.exception("Failed to execute RemoteStopTransaction workflow")
+        except Exception as exc:
+            log_failure(LOGGER, "Failed to execute RemoteStopTransaction workflow", exc)
 
     def _effective_meter_wh(self, snapshot: ChargerSnapshot) -> float | None:
         meter = snapshot.meter
@@ -236,30 +277,58 @@ class GoeOcppChargePoint(OcppChargePoint):
             and meter.session_energy_wh is not None
         ):
             session_delta = max(0.0, meter.session_energy_wh - self.state.transaction_start_session_wh)
+            DIAG.debug("Register source: transaction start + session delta (%s Wh)", session_delta)
+            if meter.session_energy_wh < self.state.transaction_start_session_wh:
+                DIAG.debug("Session counter fell below start counter; existing calculation clamps delta to zero")
             return self.state.transaction_start_meter_wh + session_delta
+        DIAG.debug("Register source: go-e total energy register")
         return meter.energy_wh
 
 
 async def run_bridge(config: AppConfig, goe_client: GoeClient, state_store: StateStore) -> None:
+    started = time.monotonic()
     try:
-        LOGGER.info("Connecting to OCPP backend: %s", config.ocpp.backend_url)
+        LOGGER.info("Connecting to OCPP backend: %s", endpoint_summary(config.ocpp.backend_url, config.ocpp.charge_point_id))
+        DIAG.debug("WebSocket handshake requested subprotocol=ocpp1.6 basic_auth=%s", bool(config.ocpp.basic_auth_user))
         async with _connect_websocket(config) as websocket:
-            charge_point = GoeOcppChargePoint(config, websocket, goe_client, state_store)
-            receive_task = asyncio.create_task(charge_point.start(), name="ocpp-receive")
-            await charge_point.boot()
-            await charge_point.send_heartbeat()
-            periodic_task = asyncio.create_task(_run_periodic_tasks(charge_point), name="periodic-tasks")
-            done, pending = await asyncio.wait(
-                {receive_task, periodic_task},
-                return_when=asyncio.FIRST_EXCEPTION,
-            )
-            for task in pending:
-                task.cancel()
-            for task in done:
-                task.result()
+            LOGGER.info("WebSocket connected; negotiated OCPP subprotocol=%s elapsed=%.1fms",
+                        "ocpp1.6" if websocket.subprotocol == "ocpp1.6" else "<none/unexpected>",
+                        elapsed_ms(started))
+            if websocket.subprotocol != "ocpp1.6":
+                LOGGER.warning("Backend did not negotiate the requested ocpp1.6 WebSocket subprotocol")
+            charge_point = GoeOcppChargePoint(config, DiagnosticConnection(websocket), goe_client, state_store)
+            try:
+                await _wait_session_tasks(
+                    asyncio.create_task(charge_point.start(), name="ocpp-receive"),
+                    asyncio.create_task(_run_session(charge_point), name="ocpp-session"),
+                )
+            finally:
+                DIAG.debug("WebSocket session ending; close_code=%s latency_seconds=%s",
+                           websocket.close_code, websocket.latency)
     finally:
         LOGGER.info("Closing go-e client after OCPP session ended")
         await goe_client.close()
+
+
+async def _run_session(charge_point: GoeOcppChargePoint) -> None:
+    await charge_point.boot()
+    LOGGER.info("OCPP boot completed; starting heartbeat and telemetry")
+    await charge_point.send_heartbeat()
+    await _run_periodic_tasks(charge_point)
+
+
+async def _wait_session_tasks(*tasks: asyncio.Task) -> None:
+    # Observe receive-loop failures even during boot, and do not leave old
+    # periodic tasks running when a session fails or is cancelled.
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def _connect_websocket(config: AppConfig):
@@ -283,7 +352,7 @@ def _connect_websocket(config: AppConfig):
 async def _run_periodic_tasks(charge_point: GoeOcppChargePoint) -> None:
     heartbeat_task = asyncio.create_task(_heartbeat_loop(charge_point), name="heartbeat-loop")
     meter_task = asyncio.create_task(_meter_loop(charge_point), name="meter-loop")
-    await asyncio.gather(heartbeat_task, meter_task)
+    await _wait_session_tasks(heartbeat_task, meter_task)
 
 
 async def _heartbeat_loop(charge_point: GoeOcppChargePoint) -> None:
@@ -293,13 +362,21 @@ async def _heartbeat_loop(charge_point: GoeOcppChargePoint) -> None:
 
 
 async def _meter_loop(charge_point: GoeOcppChargePoint) -> None:
+    cycle = 0
     while True:
+        cycle += 1
+        started = time.monotonic()
+        stage = "go-e status HTTP / parsing"
+        DIAG.debug("Telemetry cycle %s begin", cycle)
         try:
             snapshot = await charge_point.goe_client.get_snapshot()
+            stage = "OCPP StatusNotification"
             await charge_point.send_status(snapshot)
+            stage = "OCPP MeterValues"
             await charge_point.send_meter_values(snapshot)
-        except Exception:
-            LOGGER.exception("Failed to poll go-e charger or send OCPP telemetry")
+            DIAG.debug("Telemetry cycle %s finished elapsed=%.1fms", cycle, elapsed_ms(started))
+        except Exception as exc:
+            log_failure(LOGGER, f"Telemetry cycle {cycle} failed at {stage} after {elapsed_ms(started):.1f}ms", exc)
         await asyncio.sleep(charge_point.config.bridge.meter_interval_seconds)
 
 

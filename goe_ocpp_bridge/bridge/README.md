@@ -164,3 +164,16 @@ Zum Weitergeben reicht der Projektordner ohne lokale Laufzeitdateien. Nicht mitg
 - `*.egg-info/`
 
 Diese Dateien sind in `.gitignore` eingetragen.
+
+## Diagnosetests ausfuehren
+
+Die Tests verwenden simulierte HTTP- und WebSocket-Server auf localhost (keine
+Wallbox und kein produktives Backend):
+
+```sh
+python -m pip install -e '.[test]'
+python -m pytest -q
+```
+
+Der Home-Assistant-Diagnosemodus (`bridge_debug_mode`) ist in
+`../DOCS.md` dokumentiert.

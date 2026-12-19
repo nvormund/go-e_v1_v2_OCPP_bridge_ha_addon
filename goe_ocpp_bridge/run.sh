@@ -46,6 +46,7 @@ config = {
         "websocket_ping_interval_seconds": options["bridge_websocket_ping_interval_seconds"],
         "websocket_ping_timeout_seconds": options["bridge_websocket_ping_timeout_seconds"],
         "log_level": options["bridge_log_level"],
+        "debug_mode": options.get("bridge_debug_mode", False),
         "state_file": options["bridge_state_file"],
         "log_file": options.get("bridge_log_file", ""),
     },
