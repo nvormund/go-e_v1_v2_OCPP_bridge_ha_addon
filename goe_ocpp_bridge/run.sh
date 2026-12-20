@@ -62,4 +62,5 @@ config_path.write_text(
 )
 PY
 
+export GOE_ARCHIVE_DIR=/data/ocpp-history
 exec python -m goe_ocpp_bridge.main --config "$CONFIG_FILE"

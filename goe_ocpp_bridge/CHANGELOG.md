@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.6
+
+- Automatisches, dauerhaftes OCPP-Archiv mit Ereignisansicht, sieben Tagen Aufbewahrung und 150 MiB Datenbanklimit. Bei hoher Last werden ältere Einträge früher gelöscht.
+- Schreibgeschützter Abruf über Home-Assistant-Ingress und gefilterte Abfragen über die App-Standardeingabe.
+- Verknüpfte OCPP-Anfragen und Bestätigungen, Messbilder und Fehler ohne Rohpakete oder Zugangsdaten. Die Ladesteuerung bleibt unverändert.
+
 ## 0.1.5
 
 - Die go-e API v1 meldet ein wartendes Fahrzeug jetzt am Ladeanschluss als `Preparing`, auch ohne Ladefreigabe. Nach dem Abstecken folgt `Available`.

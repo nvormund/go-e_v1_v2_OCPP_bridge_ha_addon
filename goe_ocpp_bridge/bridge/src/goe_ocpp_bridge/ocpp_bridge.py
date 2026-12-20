@@ -13,6 +13,7 @@ from ocpp.v16 import ChargePoint as OcppChargePoint
 from ocpp.v16 import call, call_result
 from ocpp.v16.enums import RegistrationStatus, Reason
 
+from . import archive
 from .config import AppConfig
 from .diagnostics import DiagnosticConnection, elapsed_ms, endpoint_summary, log_failure
 from .goe_client import GoeClient
@@ -37,11 +38,14 @@ class GoeOcppChargePoint(OcppChargePoint):
         """Report delivery and response-validation failures without changing OCPP semantics."""
         action = type(payload).__name__.removesuffix("Payload")
         started = time.monotonic()
+        fields = archive.outgoing(action, payload)
         try:
             response = await super().call(payload, suppress=suppress, unique_id=unique_id)
         except Exception as exc:
+            archive.result(fields, "failed", elapsed_ms(started))
             log_failure(LOGGER, f"OCPP {action} failed after {elapsed_ms(started):.1f}ms", exc)
             raise
+        archive.result(fields, "confirmed" if response is not None else "call_error", elapsed_ms(started), response)
         if response is None:
             LOGGER.warning("OCPP %s returned no successful response (CALLERROR suppressed by library)", action)
         else:
@@ -82,6 +86,7 @@ class GoeOcppChargePoint(OcppChargePoint):
         status = snapshot.status
         if self.state.active_transaction_id is not None and snapshot.active_transaction_status is not None:
             status = snapshot.active_transaction_status
+        archive.observe(snapshot, status.value, self.config.ocpp.connector_id)
         DIAG.debug(
             "Status mapping previous=%s current=%s connector=%s; connector 0=Available; errorCode=NoError",
             self.state.last_status, status.value, self.config.ocpp.connector_id,
@@ -247,6 +252,7 @@ class GoeOcppChargePoint(OcppChargePoint):
     @on("RemoteStartTransaction")
     async def on_remote_start_transaction(self, id_tag: str, **kwargs: Any) -> call_result.RemoteStartTransactionPayload:
         decision = may_remote_start(self.config.bridge)
+        archive.record("remote_start", allowed=decision.allowed)
         if not decision.allowed:
             LOGGER.warning("RemoteStartTransaction rejected: %s", decision.reason)
             return call_result.RemoteStartTransactionPayload(status="Rejected")
@@ -258,6 +264,7 @@ class GoeOcppChargePoint(OcppChargePoint):
     @on("RemoteStopTransaction")
     async def on_remote_stop_transaction(self, transaction_id: int, **kwargs: Any) -> call_result.RemoteStopTransactionPayload:
         decision = may_remote_stop(self.config.bridge)
+        archive.record("remote_stop", allowed=decision.allowed)
         if not decision.allowed:
             LOGGER.warning("RemoteStopTransaction rejected: %s; transactionId=%s", decision.reason, transaction_id)
             return call_result.RemoteStopTransactionPayload(status="Rejected")
@@ -304,6 +311,7 @@ async def run_bridge(config: AppConfig, goe_client: GoeClient, state_store: Stat
         LOGGER.info("Connecting to OCPP backend: %s", endpoint_summary(config.ocpp.backend_url, config.ocpp.charge_point_id))
         DIAG.debug("WebSocket handshake requested subprotocol=ocpp1.6 basic_auth=%s", bool(config.ocpp.basic_auth_user))
         async with _connect_websocket(config) as websocket:
+            archive.record("connected")
             LOGGER.info("WebSocket connected; negotiated OCPP subprotocol=%s elapsed=%.1fms",
                         "ocpp1.6" if websocket.subprotocol == "ocpp1.6" else "<none/unexpected>",
                         elapsed_ms(started))
@@ -401,6 +409,7 @@ async def _meter_loop(charge_point: GoeOcppChargePoint) -> None:
             await charge_point.send_meter_values(snapshot)
             DIAG.debug("Telemetry cycle %s finished elapsed=%.1fms", cycle, elapsed_ms(started))
         except Exception as exc:
+            archive.record("telemetry_error", stage=stage)
             log_failure(LOGGER, f"Telemetry cycle {cycle} failed at {stage} after {elapsed_ms(started):.1f}ms", exc)
         await asyncio.sleep(charge_point.config.bridge.meter_interval_seconds)
 

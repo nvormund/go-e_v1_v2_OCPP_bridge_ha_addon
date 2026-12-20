@@ -4,6 +4,27 @@ Diese App verbindet einen go-eCharger ueber die lokale HTTP API mit einem extern
 
 Sie veraendert Home Assistant nicht. Die App laeuft als eigener Container, liest keine Home-Assistant-Tokens und ruft keine Home-Assistant-API auf.
 
+## OCPP-Archiv ab 0.1.6
+
+Nach der Installation unter **Einstellungen → Apps → go-e v1_v2 OCPP Bridge → Weboberfläche öffnen** die Ereignisse ansehen. Zeiten sind UTC. Das Archiv startet automatisch und arbeitet unabhängig von Debug-Modus und `bridge_log_file`.
+
+- Unter `/data/ocpp-history/archive.sqlite` liegen sieben rollierende Tage. Die App löscht abgelaufene Einträge beim Schreiben und während Leerlauf etwa einmal pro Minute. Beim Lesen blendet sie abgelaufene Daten sofort aus. Die Datenbank ist auf 150 MiB begrenzt. Kurz vor dem Limit weichen die ältesten Einträge zuerst. Separate optionale Debugdateien und Backups zählen nicht dazu.
+- Die Ereignisansicht zeigt beobachtete Zustandswechsel, Start und Ende der Ladeleistung laut Status, Verbindungsfehler, Fernbefehle und geänderte OCPP-Bestätigungen. Ein erstes Messbild nach dem Start zählt als Ausgangszustand. Vorgänge zwischen zwei Abfragen können fehlen.
+- Das vollständige strukturierte Protokoll enthält auch wiederholte Messbilder und OCPP-Aufrufe. `ref` verbindet eine Anfrage mit ihrer Antwort. `confirmed` steht für eine validierte Antwort. Bei Start oder Anmeldung zusätzlich `decision` beachten. Eine fehlende Antwort beweist keine Zustellung.
+- Keine Rohpakete, URLs, Zugangsdaten, RFID-Tags oder freien Fehlertexte im Archiv. Messwerte und Zeitpunkte sind privat. Bei einem abrupten Abbruch können noch nicht geschriebene Einträge fehlen.
+
+### Leseschnittstellen
+
+Home-Assistant-Ingress, nur vom Supervisor erreichbar, ohne veröffentlichten Host-Port. `GET /api/events` und `GET /api/logs` liefern JSON mit `records` (neueste zuerst) und `dropped_since_start`. Optionale Parameter sind `start` (inklusive) und `end` (exklusive) als Unix-Sekunden, `limit` (1 bis 200, Standard 50) sowie `before` (letzte gelesene ID für ältere Einträge).
+
+Alternativ über die Home-Assistant-Aktion `hassio.app_stdin` das Feld `app` auf den installierten App-Slug setzen und in `input` folgendes Objekt übergeben.
+
+```json
+{"archive":"events","ref":"a0123456789b","limit":10}
+```
+
+`archive` akzeptiert `events` oder `logs`. Für jede Abfrage eine neue zwölfstellige hexadezimale Kennung in Kleinbuchstaben wählen. Dieselben optionalen Parameter wie oben als ganze Zahlen verwenden, maximal 50 Zeilen, Standard 20. Im App-Protokoll nach `OCPP-HISTORY a0123456789b` suchen. Die letzte Zeile enthält Anzahl und verworfene Einträge seit dem Start. Angeforderte Kopien unterliegen der Aufbewahrung des Supervisor-Protokolls. Die Abfrage hat keinen Zugriff auf Dateien oder Ladebefehle.
+
 ## Fahrzeugstatus bei API v1 ab 0.1.5
 
 Für den konfigurierten Ladeanschluss gelten bei fehlerfreier Wallbox folgende Statusmeldungen.

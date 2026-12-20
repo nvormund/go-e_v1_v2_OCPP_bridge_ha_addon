@@ -4,6 +4,9 @@ import argparse
 import asyncio
 import logging
 import platform
+import os
+
+from . import archive
 import time
 from importlib.metadata import version
 from pathlib import Path
@@ -70,6 +73,12 @@ async def async_main() -> None:
     state_path = _resolve_path(config, config.bridge.state_file)
     state_store = StateStore(state_path)
 
+    if directory := os.getenv("GOE_ARCHIVE_DIR"):
+        try:
+            await archive.start(directory)
+        except Exception as exc:
+            LOGGER.error("History startup failed (%s); bridge remains operational", type(exc).__name__)
+
     attempt = 0
     while True:
         attempt += 1
@@ -78,6 +87,7 @@ async def async_main() -> None:
         try:
             goe_client = await create_goe_client(config)
             await run_bridge(config, goe_client, state_store)
+            archive.record("disconnected")
             LOGGER.warning(
                 "OCPP connection ended. Reconnecting in %.1f seconds",
                 config.bridge.reconnect_interval_seconds,
@@ -85,6 +95,7 @@ async def async_main() -> None:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            archive.record("connection_error")
             log_failure(LOGGER, f"Bridge session {attempt} failed after {elapsed_ms(started):.1f}ms; reconnecting in {config.bridge.reconnect_interval_seconds}s", exc)
         await asyncio.sleep(config.bridge.reconnect_interval_seconds)
 
